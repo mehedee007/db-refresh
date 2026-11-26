@@ -70,5 +70,4 @@ mod macos {
         }
         AppError::Authentication(error.localizedDescription().to_string())
     }
-
 }

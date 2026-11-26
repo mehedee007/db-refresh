@@ -75,7 +75,9 @@ mod linux {
 
     pub fn write_item(service: &str, account: &str, bytes: &[u8]) -> Result<(), AppError> {
         let mut child = Command::new(SECRET_TOOL)
-            .args(["store", "--label", service, "service", service, "account", account])
+            .args([
+                "store", "--label", service, "service", service, "account", account,
+            ])
             .stdin(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
