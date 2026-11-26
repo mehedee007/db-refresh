@@ -72,6 +72,9 @@ pg_restore -l "$DUMP_FILE" >/dev/null || {
     exit 1
 }
 
+# One marker line the app uses to turn pg_restore's per-item lines into a percentage.
+echo "Items to restore: $(pg_restore -l "$DUMP_FILE" | awk '!/^;/ { n++ } END { print n + 0 }')"
+
 echo "=========================================="
 echo " PostgreSQL Restore"
 echo "=========================================="

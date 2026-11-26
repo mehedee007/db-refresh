@@ -6,7 +6,9 @@ use rfd::AsyncFileDialog;
 
 use crate::aws::download::DownloadProgress;
 use crate::clipboard::copy_to_clipboard;
-use crate::constants::{MAX_VISIBLE_LOG_LINES, PICKABLE_DUMP_EXTENSIONS};
+use crate::constants::{
+    ALMOST_DONE_BELOW, ALMOST_DONE_FRACTION, MAX_VISIBLE_LOG_LINES, PICKABLE_DUMP_EXTENSIONS,
+};
 use crate::database::credentials::unlock_password;
 use crate::database::log_line::{LogLevel, LogLine};
 use crate::database::restore::{RestorePhase, RestoreRequest};
@@ -23,7 +25,7 @@ use crate::ui::panel_header::PanelHeader;
 use crate::ui::picker::{
     PickerFooter, PickerList, PickerMessage, PickerPopover, PickerRow, PickerTrigger,
 };
-use crate::ui::state::{RestoreJob, RestoreResult, RestoreState};
+use crate::ui::state::{RestoreJob, RestoreProgress, RestoreResult, RestoreState};
 use crate::ui::sync::describe_data_loss;
 use crate::ui::sync::restore_runner::{cancel_restore, start_restore};
 
@@ -353,11 +355,24 @@ fn RestoreStatus() -> Element {
             started_at,
             phase,
             download_progress,
+            restore_progress,
             process_group_id,
             task,
         } => {
             let elapsed = started_at.elapsed();
-            let status_text = format_running_status(job, *phase, *download_progress, elapsed);
+            let status_text = format_running_status(
+                job,
+                *phase,
+                *download_progress,
+                restore_progress
+                    .as_ref()
+                    .filter(|_| *phase == RestorePhase::RestoringData),
+                elapsed,
+            );
+            let restore_fraction = restore_progress
+                .as_ref()
+                .filter(|_| *phase == RestorePhase::RestoringData)
+                .map(|progress| progress.fraction_done());
             let can_cancel = process_group_id.is_some() || task.is_some();
             rsx! {
                 PhaseSteps {
@@ -374,6 +389,11 @@ fn RestoreStatus() -> Element {
                         disabled: !can_cancel,
                         onclick: move |_| cancel_restore(app),
                         "Cancel"
+                    }
+                    if let Some(fraction) = restore_fraction {
+                        div { class: "progress-track restore-progress",
+                            div { class: "progress-fill", width: "{fraction * 100.0}%" }
+                        }
                     }
                 }
             }
@@ -603,9 +623,29 @@ fn format_running_status(
     job: &RestoreJob,
     phase: RestorePhase,
     download_progress: Option<DownloadProgress>,
+    restore_progress: Option<&RestoreProgress>,
     elapsed: Duration,
 ) -> String {
     let took = format_duration(elapsed);
+    if let Some(progress) = restore_progress {
+        let mut parts = vec![
+            phase.label().to_string(),
+            format!("{}%", progress.percent_done()),
+        ];
+        if let Some(remaining) = progress.time_remaining() {
+            parts.push(if remaining >= ALMOST_DONE_BELOW {
+                format!("about {} left", format_duration(remaining))
+            } else if progress.fraction_done() >= ALMOST_DONE_FRACTION {
+                "almost done".to_string()
+            } else {
+                // The prediction ran out but a lot is left: say so rather than count "0s".
+                "still working".to_string()
+            });
+        }
+        parts.push(format!("{} → {}", job.dump_name, job.database));
+        parts.push(took);
+        return parts.join(" · ");
+    }
     let Some(progress) = download_progress.filter(|_| phase == RestorePhase::Downloading) else {
         return format!(
             "{} · {} → {} · {took}",

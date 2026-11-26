@@ -11,9 +11,10 @@ use crate::aws::download::{DownloadProgress, DownloadRequest, download_dump_file
 use crate::aws::s3::DumpFile;
 use crate::constants::MAX_KEPT_LOG_LINES;
 use crate::database::log_line::{LogLevel, LogLine, RestoreLog};
+use crate::database::progress_curve::{build_curve, default_curve};
 use crate::database::restore::{
-    RestoreExit, RestorePhase, RestoreRequest, detect_started_phase, parse_ignored_error_count,
-    run_restore, stop_restore,
+    RestoreExit, RestorePhase, RestoreRequest, detect_started_phase, is_item_done_line,
+    parse_ignored_error_count, parse_total_items, run_restore, stop_restore,
 };
 use crate::database::target::{DatabaseTarget, DumpSource};
 use crate::error::AppError;
@@ -21,7 +22,7 @@ use crate::format::format_duration;
 use crate::local_files::display_local_path;
 use crate::ui::app_context::AppContext;
 use crate::ui::downloads::remember_local_name;
-use crate::ui::state::{RestoreJob, RestoreResult, RestoreState};
+use crate::ui::state::{RestoreJob, RestoreProgress, RestoreResult, RestoreState};
 
 /// Everything "Refresh latest" needs, decided before the user confirms.
 #[derive(Clone, Debug, PartialEq)]
@@ -202,6 +203,16 @@ async fn run_restore_stage(
     set_phase(app.restore, RestorePhase::CheckingDump);
     let mut reached_phase = RestorePhase::CheckingDump;
     let mut ignored_errors = None;
+    // What this restore teaches the next one: when each dump entry finished.
+    let known_curve = app
+        .settings
+        .peek()
+        .restore_curves
+        .get(&request.target.id)
+        .cloned()
+        .unwrap_or_else(default_curve);
+    let mut phase_started_at: Option<Instant> = None;
+    let mut finish_offsets: Vec<Duration> = Vec::new();
 
     let outcome = run_restore(
         &request,
@@ -211,6 +222,18 @@ async fn run_restore_stage(
                 reached_phase = phase;
                 set_phase(app.restore, phase);
             }
+            if let Some(total_items) = parse_total_items(&line) {
+                set_total_items(app.restore, total_items, known_curve.clone());
+            }
+            if phase_started_at.is_none() && reached_phase == RestorePhase::RestoringData {
+                phase_started_at = Some(Instant::now());
+            }
+            if is_item_done_line(&line) {
+                count_finished_item(app.restore);
+                if let Some(started) = phase_started_at {
+                    finish_offsets.push(started.elapsed());
+                }
+            }
             ignored_errors = ignored_errors.or(parse_ignored_error_count(&line));
             append_log_line(app.restore_log, LogLine::from_output(line));
         },
@@ -218,6 +241,18 @@ async fn run_restore_stage(
     .await;
 
     let result = classify_restore_result(outcome, ignored_errors);
+    let is_complete = matches!(
+        result,
+        RestoreResult::Succeeded | RestoreResult::CompletedWithErrors { .. }
+    );
+    if let Some(curve) = build_curve(&finish_offsets).filter(|_| is_complete) {
+        let mut settings = app.settings;
+        settings.with_mut(|settings| {
+            settings
+                .restore_curves
+                .insert(request.target.id.clone(), curve);
+        });
+    }
     finish_job(app, job, result, started_at, reached_phase);
 }
 
@@ -238,6 +273,7 @@ fn begin_job(
         started_at,
         phase: first_phase,
         download_progress: None,
+        restore_progress: None,
         process_group_id: None,
         task: None,
     });
@@ -269,13 +305,40 @@ fn set_phase(mut restore: Signal<RestoreState>, next_phase: RestorePhase) {
     if let RestoreState::Running {
         phase,
         download_progress,
+        restore_progress,
         ..
     } = &mut *restore.write()
     {
         *phase = next_phase;
+        if next_phase == RestorePhase::RestoringData {
+            // Time the data restore on its own, not the checks and drops before it.
+            *restore_progress = restore_progress
+                .take()
+                .map(|progress| RestoreProgress::new(progress.total_items, progress.curve));
+        }
         if next_phase != RestorePhase::Downloading {
             *download_progress = None;
         }
+    }
+}
+
+fn set_total_items(mut restore: Signal<RestoreState>, total_items: u32, curve: Vec<f32>) {
+    if let RestoreState::Running {
+        restore_progress, ..
+    } = &mut *restore.write()
+    {
+        *restore_progress = Some(RestoreProgress::new(total_items, curve));
+    }
+}
+
+fn count_finished_item(mut restore: Signal<RestoreState>) {
+    if let RestoreState::Running {
+        restore_progress: Some(progress),
+        ..
+    } = &mut *restore.write()
+    {
+        progress.finished_items += 1;
+        progress.update_estimate();
     }
 }
 

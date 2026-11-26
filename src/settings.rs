@@ -24,6 +24,9 @@ pub struct Settings {
     pub downloaded_files: BTreeMap<String, String>,
     /// Where dumps are saved; `None` means the default, `~/Downloads`.
     pub custom_download_folder: Option<PathBuf>,
+    /// Database id -> shape of its last finished restore, so the next one can estimate
+    /// its progress and time left (see `database::progress_curve`).
+    pub restore_curves: BTreeMap<String, Vec<f32>>,
     /// How the Backups list is laid out.
     pub dump_list_view: DumpListView,
 }
@@ -165,6 +168,7 @@ mod tests {
                 "prod_2026-11-20.dump".to_string(),
             )]),
             custom_download_folder: Some(PathBuf::from("/Volumes/Backups/dumps")),
+            restore_curves: BTreeMap::from([("target-1".to_string(), vec![0.2, 1.0])]),
             dump_list_view: DumpListView::Grid,
         };
 
