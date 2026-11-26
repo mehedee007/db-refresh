@@ -89,7 +89,14 @@ pub fn display_local_path(path: &Path) -> String {
 }
 
 pub fn reveal_in_finder(path: &Path) {
-    if let Err(error) = Command::new("open").arg("-R").arg(path).spawn() {
+    #[cfg(target_os = "macos")]
+    let result = Command::new("open").arg("-R").arg(path).spawn();
+    // Linux file managers have no common "select this file" call, so open its folder.
+    #[cfg(not(target_os = "macos"))]
+    let result = Command::new("xdg-open")
+        .arg(path.parent().unwrap_or(path))
+        .spawn();
+    if let Err(error) = result {
         tracing::warn!("Could not reveal {} in Finder: {error}", path.display());
     }
 }
