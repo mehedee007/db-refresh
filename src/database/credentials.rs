@@ -9,12 +9,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
-use security_framework::base::Error as KeychainError;
-use security_framework::passwords::{
-    delete_generic_password, get_generic_password, set_generic_password,
-};
-
-use crate::constants::{KEYCHAIN_ITEM_NOT_FOUND, KEYCHAIN_SERVICE, KEYCHAIN_VAULT_ACCOUNT};
+use crate::constants::{KEYCHAIN_SERVICE, KEYCHAIN_VAULT_ACCOUNT};
+use crate::database::keystore::{read_item, remove_item, write_item};
 use crate::database::owner_auth::confirm_device_owner;
 use crate::database::target::DatabaseTarget;
 use crate::error::AppError;
@@ -90,12 +86,11 @@ fn load_vault() -> Result<PasswordVault, AppError> {
 }
 
 fn store_vault(vault: PasswordVault) -> Result<(), AppError> {
-    set_generic_password(
+    write_item(
         KEYCHAIN_SERVICE,
         KEYCHAIN_VAULT_ACCOUNT,
         &serialize_vault(&vault),
-    )
-    .map_err(to_keychain_error)?;
+    )?;
     *VAULT_CACHE.lock().unwrap_or_else(PoisonError::into_inner) = Some(vault);
     Ok(())
 }
@@ -120,29 +115,6 @@ fn parse_vault(bytes: &[u8]) -> Result<PasswordVault, AppError> {
 fn serialize_vault(vault: &PasswordVault) -> Vec<u8> {
     // Serializing a map of strings cannot fail.
     serde_json::to_vec(vault).unwrap_or_default()
-}
-
-fn read_item(service: &str, account: &str) -> Result<Option<Vec<u8>>, AppError> {
-    match get_generic_password(service, account) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.code() == KEYCHAIN_ITEM_NOT_FOUND => Ok(None),
-        Err(error) => Err(to_keychain_error(error)),
-    }
-}
-
-fn remove_item(service: &str, account: &str) -> Result<(), AppError> {
-    match delete_generic_password(service, account) {
-        Ok(()) => Ok(()),
-        Err(error) if error.code() == KEYCHAIN_ITEM_NOT_FOUND => Ok(()),
-        Err(error) => Err(to_keychain_error(error)),
-    }
-}
-
-fn to_keychain_error(error: KeychainError) -> AppError {
-    let detail = error
-        .message()
-        .unwrap_or_else(|| format!("error code {}", error.code()));
-    AppError::Keychain(detail)
 }
 
 /// Like `resolve_password`, but asks for Touch ID first when the saved password is about to

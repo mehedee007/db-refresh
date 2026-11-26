@@ -6,6 +6,7 @@ use std::time::Duration;
 use dioxus::desktop::LogicalSize;
 // The whole prelude: `asset!` expands to paths that need it in scope.
 use dioxus::prelude::*;
+#[cfg(target_os = "macos")]
 use objc2_local_authentication::LAError;
 
 // ===== App window =====
@@ -29,11 +30,13 @@ pub const KEYCHAIN_SERVICE: &str = "dev.dbrefresh.app";
 /// One Keychain item holds every database password (see `database::credentials`).
 pub const KEYCHAIN_VAULT_ACCOUNT: &str = "database-passwords";
 /// `errSecItemNotFound` from Apple's Security framework.
+#[cfg(target_os = "macos")]
 pub const KEYCHAIN_ITEM_NOT_FOUND: i32 = -25300;
 
 // ===== Touch ID =====
 
 /// LocalAuthentication codes meaning "the user (or system) dismissed the prompt".
+#[cfg(target_os = "macos")]
 pub const TOUCH_ID_CANCELLATION_CODES: [LAError; 3] = [
     LAError::UserCancel,
     LAError::SystemCancel,
