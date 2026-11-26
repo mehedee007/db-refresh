@@ -10,8 +10,9 @@ use tokio::process::Command;
 
 use crate::constants::{
     CONNECTING_MARKER, DATABASE_CONNECT_TIMEOUT_SECONDS, DROPPING_SCHEMAS_MARKER,
-    IGNORED_ERRORS_MARKER, MERGE_STDERR_INTO_STDOUT, POSTGRES_TOOL_DIRS, RECREATING_MARKER,
-    RESTORE_PARALLEL_JOBS, RESTORE_SCRIPT, RESTORE_SCRIPT_NAME, RESTORING_MARKER,
+    IGNORED_ERRORS_MARKER, ITEM_DONE_MARKERS, MERGE_STDERR_INTO_STDOUT, POSTGRES_TOOL_DIRS,
+    RECREATING_MARKER, RESTORE_PARALLEL_JOBS, RESTORE_SCRIPT, RESTORE_SCRIPT_NAME,
+    RESTORING_MARKER, TOTAL_ITEMS_MARKER,
 };
 use crate::database::target::DatabaseTarget;
 use crate::error::AppError;
@@ -85,6 +86,19 @@ pub fn detect_started_phase(line: &str) -> Option<RestorePhase> {
         return Some(RestorePhase::RestoringData);
     }
     None
+}
+
+/// How many dump entries the script announced it will restore.
+pub fn parse_total_items(line: &str) -> Option<u32> {
+    let count = line.strip_prefix(TOTAL_ITEMS_MARKER)?;
+    count.trim().parse().ok().filter(|total| *total > 0)
+}
+
+/// True for the pg_restore line printed when it has handled one dump entry.
+pub fn is_item_done_line(line: &str) -> bool {
+    ITEM_DONE_MARKERS
+        .iter()
+        .any(|marker| line.starts_with(marker))
 }
 
 /// pg_restore keeps going past failing items and ends with
@@ -228,6 +242,20 @@ fn find_postgres_tool(tool_name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn total_items_marker_is_parsed() {
+        assert_eq!(parse_total_items("Items to restore: 1860"), Some(1860));
+        assert_eq!(parse_total_items("Items to restore: 0"), None);
+        assert_eq!(parse_total_items("Host       : x"), None);
+    }
+
+    #[test]
+    fn item_lines_are_recognised() {
+        assert!(is_item_done_line("pg_restore: processing item 12 TABLE x"));
+        assert!(is_item_done_line("pg_restore: finished item 12 TABLE x"));
+        assert!(!is_item_done_line("pg_restore: launching item 12 TABLE x"));
+    }
 
     #[test]
     fn embedded_script_takes_dump_and_database_arguments() {

@@ -2307,3 +2307,13 @@ button.with-icon {
   flex-shrink: 0;
   margin-top: 0;
 }
+
+/* The bar is the last row inside the running status card. */
+.restore-status.running {
+  flex-wrap: wrap;
+}
+
+.restore-status .restore-progress {
+  flex: 1 0 100%;
+  margin-top: 0;
+}

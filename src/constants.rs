@@ -100,6 +100,32 @@ pub const CONNECTING_MARKER: &str = "Testing connection";
 pub const DROPPING_SCHEMAS_MARKER: &str = "Dropping schemas";
 pub const RECREATING_MARKER: &str = "Recreating database";
 pub const RESTORING_MARKER: &str = "Starting database restoration";
+pub const TOTAL_ITEMS_MARKER: &str = "Items to restore:";
+/// pg_restore --verbose prints one of these as it handles each dump entry (serial
+/// entries say "processing", parallel ones say "finished").
+pub const ITEM_DONE_MARKERS: [&str; 2] =
+    ["pg_restore: processing item ", "pg_restore: finished item "];
+/// Points in a restore progress curve (see `database::progress_curve`).
+pub const RESTORE_CURVE_POINTS: usize = 50;
+/// Typical shape of a restore, used until the app has learned one for a database:
+/// the share of the restore time that had passed when each 2 percent of the entries was done.
+/// Measured on a 1 GB dump; relative, so it fits other sizes too.
+pub const DEFAULT_RESTORE_CURVE: [f32; RESTORE_CURVE_POINTS] = [
+    0.001, 0.001, 0.002, 0.002, 0.003, 0.003, 0.004, 0.004, 0.005, 0.006, 0.006, 0.007, 0.007,
+    0.008, 0.009, 0.009, 0.010, 0.011, 0.012, 0.012, 0.033, 0.261, 0.349, 0.394, 0.428, 0.443,
+    0.461, 0.471, 0.478, 0.486, 0.613, 0.676, 0.681, 0.684, 0.687, 0.690, 0.693, 0.697, 0.700,
+    0.706, 0.711, 0.715, 0.719, 0.725, 0.727, 0.730, 0.734, 0.758, 0.814, 1.000,
+];
+/// Below this share of the restore time the pace is too noisy to predict the end from.
+/// Under this much time left, the status says "almost done" instead of a countdown.
+pub const ALMOST_DONE_BELOW: std::time::Duration = std::time::Duration::from_secs(5);
+/// The progress bar must move this much (0..=1) before the time left is re-predicted.
+/// From this share of the restore on, an overrun prediction means "almost done".
+pub const ALMOST_DONE_FRACTION: f64 = 0.9;
+/// The time left stays hidden this long: early on the pace is too uncertain to be useful.
+pub const MIN_ELAPSED_FOR_ESTIMATE: std::time::Duration = std::time::Duration::from_secs(10);
+pub const MIN_ESTIMATE_STEP: f64 = 0.01;
+pub const MIN_FRACTION_FOR_ESTIMATE: f64 = 0.01;
 pub const IGNORED_ERRORS_MARKER: &str = "errors ignored on restore:";
 
 // ===== Restore log =====
